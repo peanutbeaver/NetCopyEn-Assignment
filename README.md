@@ -1,65 +1,185 @@
-# NetCopyEn-Assignment
-Telecommunication Networks Course Assignment | NetCopyEn.
+# NetCopy
 
-# A netcopy client/server application that enables the transfer of a file and the verification of the transferred data using a CRC or MD5 checksum! During the task, three components/programs must be prepared:
+A small client/server file transfer tool in Python that **checks every transferred file for integrity** using a checksum stored on a separate server.
 
-1. Checksum server:
-   Store data: (file identifier, checksum length, checksum, expiration (in seconds)). Details of the protocol can be found below.
-3. Netcopy client:
-   transfers a file contained in a command line argument to the server. During/at the end of the transfer, it calculates a checksum for the file and then uploads it together with the file ID to the Checksum server. The expiration time is 60 seconds. The file identifier is an integer, which is also must be specified in a command line argument.
-4. Netcopy server:
-   Waits for a client to connect. After connecting, it receives the transferred bytes and places them in the file in the command line argument. At the end, it retrieves the checksum associated with the file identifier from the Checksum server and checks the correctness of the transferred file, as a result of which it is also written to standard output. The file identifier must also be a command line argument here.
+NetCopy is made of three programs that talk to each other over TCP:
 
-Checksum server
+| Component | File | Role |
+|---|---|---|
+| **Checksum Server** | `checksum_srv.py` | Stores file checksums with an expiry time and serves them on request |
+| **NetCopy Client** | `netcopy_cli.py` | Sends a file to the NetCopy Server and uploads its checksum |
+| **NetCopy Server** | `netcopy_srv.py` | Receives the file, fetches the checksum and checks the result |
 
-Insert message
-Format: text
-Structure: BE|< file id >|< validity in seconds >|< checksum length in bytes >|< checksum bytes >
-The "|" is the delimiter character
-Example: BE|1237671|60|12|abcdefabcdef
-In this case: the file number: 1237671, the validity period is 60 seconds, the checksum is 12 bytes, the checksum itself is abcdefabcdef
-Response message: OK
-Take out message
-Format: text
-Structure: KI|< file id >
-The "|" is the delimiter character
-Example: KI|1237671
-That is, we are asking for the checksum for file ID 1237671
-Response message: < checksum length in bytes >| < checksum bytes >
-Example: 12|abcdefabcdef
-If there is no checksum, it sends: 0|
-Run
-python3 checksum_srv.py < ip > < port >
-< ip > - e.g. localhost is the address of the server when binding
-< port > - will be available on this port
-The server runs in an endless cycle and can serve several clients at the same time. The communication is TCP, it only handles the above messages.
-Post-expiration checksums are deleted, but it is enough if you only check them at the next request.
-NetCopy Client
+---
 
-Operation:
-Connects to the server, whose address and port you receive in command line arguments.
-Sequential transfer of file bytes to the server.
-It communicates with the Checksum server as described there.
-After transferring the file and placing the checksum, disconnect and terminal.
-Run:
-python3 netcopy_cli.py < srv_ip > < srv_port > < chsum_srv_ip > < chsum_srv_port > < file id > < filename with path >
-< file id >: integer
-< srv_ip > < srv_port >: netcopy server address
-< chsum_srv_ip > < chsum_srv_port >: Checksum server address
-NetCopy Server
+## How it works
 
-Operation:
-Binds the socket to the address specified in the command line argument.
-Waiting for a client.
-If accepted, it accepts the bytes of the file sequentially and writes them to the file specified in the paragraph line argument.
-When an end-of-file signal is read, it closes the connection and then checks the file with the Checksum server.
-It communicates with the Checksum server as described there.
-In the event of an error, the following should be written to stdout: CSUM CORRUPTED
-If the transfer is correct, the following should be written to stdout: CSUM OK
-After receiving and checking the file, the program is terminal.
-Run:
-python3 netcopy_srv.py < srv_ip > < srv_port > < chsum_srv_ip > < chsum_srv_port > < file id > < filename with path >
-< file id >: integer same as for the client - based on this, it requests the checksum from the server
-< srv_ip > < srv_port >: address of the netcopy server - required when binding
-< chsum_srv_ip > < chsum_srv_port >: Checksum server address
-< file name > : write the received bytes here
+```mermaid
+sequenceDiagram
+    participant C as NetCopy Client
+    participant S as NetCopy Server
+    participant K as Checksum Server
+
+    C->>S: File bytes (streamed)
+    C->>C: Compute checksum (MD5)
+    C->>K: BE|file_id|60|length|checksum
+    K-->>C: OK
+    S->>K: KI|file_id
+    K-->>S: length|checksum
+    S->>S: Compute checksum of received file and compare
+    S-->>S: Print "CSUM OK" or "CSUM CORRUPTED"
+```
+
+1. The **client** connects to the NetCopy Server and streams the file to it byte by byte.
+2. While sending, the client computes the file's checksum, then stores it on the **Checksum Server** under a numeric file ID, valid for 60 seconds.
+3. The **NetCopy Server** writes the incoming bytes to disk. When the transfer ends, it asks the Checksum Server for the checksum belonging to that file ID.
+4. The server computes its own checksum of the received file, compares the two, and prints the result.
+
+---
+
+## Features
+
+- File transfer over TCP sockets
+- Integrity checking with a checksum (MD5)
+- Checksum server that handles **several clients at once**
+- Checksums expire on their own (checked lazily on the next request)
+- Simple text-based protocol that is easy to read
+
+---
+
+## Requirements
+
+- Python 3
+- No external libraries (standard library only)
+
+---
+
+## Usage
+
+Start the three components in separate terminals, **in this order**.
+
+### 1. Checksum Server
+
+```bash
+python3 checksum_srv.py <ip> <port>
+```
+
+| Argument | Description |
+|---|---|
+| `ip` | Address to bind to (e.g. `localhost`) |
+| `port` | Port to listen on |
+
+The server runs until stopped and can serve multiple clients at the same time.
+
+### 2. NetCopy Server
+
+```bash
+python3 netcopy_srv.py <srv_ip> <srv_port> <chsum_srv_ip> <chsum_srv_port> <file_id> <output_file>
+```
+
+| Argument | Description |
+|---|---|
+| `srv_ip`, `srv_port` | Address the NetCopy Server binds to |
+| `chsum_srv_ip`, `chsum_srv_port` | Address of the Checksum Server |
+| `file_id` | Integer ID; must match the one the client uses |
+| `output_file` | Path where the received file is saved |
+
+The server waits for one client, receives the file, checks it and exits.
+
+### 3. NetCopy Client
+
+```bash
+python3 netcopy_cli.py <srv_ip> <srv_port> <chsum_srv_ip> <chsum_srv_port> <file_id> <input_file>
+```
+
+| Argument | Description |
+|---|---|
+| `srv_ip`, `srv_port` | Address of the NetCopy Server |
+| `chsum_srv_ip`, `chsum_srv_port` | Address of the Checksum Server |
+| `file_id` | Integer ID for this transfer |
+| `input_file` | Path of the file to send |
+
+### Example
+
+```bash
+# Terminal 1
+python3 checksum_srv.py localhost 9000
+
+# Terminal 2
+python3 netcopy_srv.py localhost 8000 localhost 9000 1237671 received.txt
+
+# Terminal 3
+python3 netcopy_cli.py localhost 8000 localhost 9000 1237671 original.txt
+```
+
+Output in Terminal 2:
+
+```
+CSUM OK
+```
+
+If the received file does not match the stored checksum (or none was found), the server prints:
+
+```
+CSUM CORRUPTED
+```
+
+---
+
+## Checksum Server protocol
+
+All messages are plain text, with `|` as the field separator.
+
+### Store a checksum (`BE`)
+
+```
+BE|<file_id>|<validity_seconds>|<checksum_length>|<checksum>
+```
+
+Example:
+
+```
+BE|1237671|60|12|abcdefabcdef
+```
+
+Stores a 12-byte checksum `abcdefabcdef` for file `1237671`, valid for 60 seconds.
+
+**Response:** `OK`
+
+### Get a checksum (`KI`)
+
+```
+KI|<file_id>
+```
+
+Example:
+
+```
+KI|1237671
+```
+
+**Response:** `<checksum_length>|<checksum>`, for example `12|abcdefabcdef`
+
+If no valid checksum exists for that ID (never stored or expired), the response is:
+
+```
+0|
+```
+
+---
+
+## Project structure
+
+```
+.
+├── checksum_srv.py   # Checksum Server
+├── netcopy_cli.py    # NetCopy Client
+├── netcopy_srv.py    # NetCopy Server
+└── README.md
+```
+
+---
+
+## About
+
+Built as a course assignment for **Telecommunication Networks** at Eötvös Loránd University (ELTE), Budapest.
