@@ -15,19 +15,10 @@ NetCopy is made of three programs that talk to each other over TCP:
 ## How it works
 
 ```mermaid
-sequenceDiagram
-    participant C as NetCopy Client
-    participant S as NetCopy Server
-    participant K as Checksum Server
-
-    C->>S: File bytes (streamed)
-    C->>C: Compute checksum (MD5)
-    C->>K: BE|file_id|60|length|checksum
-    K-->>C: OK
-    S->>K: KI|file_id
-    K-->>S: length|checksum
-    S->>S: Compute checksum of received file and compare
-    S-->>S: Print "CSUM OK" or "CSUM CORRUPTED"
+flowchart LR
+    Client -- file --> Server
+    Client -- checksum --> ChecksumServer[Checksum Server]
+    Server -- request checksum --> ChecksumServer
 ```
 
 1. The **client** connects to the NetCopy Server and streams the file to it byte by byte.
